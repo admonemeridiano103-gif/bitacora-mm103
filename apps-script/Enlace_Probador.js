@@ -1,45 +1,15 @@
 /**
- * ENLACE CON "PROBADOR OCR MEDIDORES" (Fase 2, experimento de solo lectura)
- * Abre la hoja de datos del Probador y cuenta filas por tabla. NO escribe nada.
- * Ejecutar a mano desde el editor: experimentoEnlaceProbador(). El resultado queda en Registro de ejecución.
+ * ENLACE CON "PROBADOR OCR MEDIDORES" (solo lectura desde Bitácora MM103).
  */
 var PROBADOR_SHEET_ID = '1eaqB0TXHblsG5iCqBTd7FBUGWtxG-srEB0B9VoUDu-o';
 var PROBADOR_URL_POR_DEFECTO = 'https://script.google.com/macros/s/AKfycby93-Scc_ZiwNLwtH_VVEdL0J-TvdyC7ilbo-fLPheUb6H-oLufn6dtew2LK_SlEFCj/exec';
-var PROBADOR_TABLAS = ['Usuarios', 'Medidores', 'Periodos', 'Lecturas', 'CierreImportes', 'CierreMontos', 'CierreEstado', 'CierreProrrogas', 'CierreSolicitudes', 'Bitacora'];
-
-function experimentoEnlaceProbador() {
-  var res = { cuenta: Session.getEffectiveUser().getEmail() || '(no visible)', ok: false, tablas: {}, muestra: {} };
-  try {
-    var ss = SpreadsheetApp.openById(PROBADOR_SHEET_ID);
-    res.hoja = ss.getName();
-    PROBADOR_TABLAS.forEach(function (n) {
-      var sh = ss.getSheetByName(n);
-      if (!sh) { res.tablas[n] = 'NO EXISTE'; return; }
-      var filas = Math.max(0, sh.getLastRow() - 1);
-      res.tablas[n] = filas;
-      if (filas > 0 && (n === 'Lecturas' || n === 'CierreEstado' || n === 'CierreProrrogas')) {
-        var cols = sh.getLastColumn();
-        var enc = sh.getRange(1, 1, 1, cols).getValues()[0];
-        var ult = sh.getRange(sh.getLastRow(), 1, 1, cols).getValues()[0];
-        var o = {}; enc.forEach(function (c, i) { if (c !== 'Email' && c !== 'FotoId') o[c] = String(ult[i]).slice(0, 40); });
-        res.muestra[n] = o;
-      }
-    });
-    res.ok = true;
-  } catch (e) {
-    res.error = String(e && e.message ? e.message : e);
-  }
-  var txt = JSON.stringify(res, null, 2);
-  Logger.log(txt);
-  return txt;
-}
 
 /* ---------------------------------------------------------------------------------------------
  * Pantalla "Lecturas y gas (Probador)": enlace + resumen de solo lectura.
  * La direccion del Probador se guarda en Propiedades del script (PROBADOR_URL) con
- * configurarEnlaceProbador('https://...'), ejecutado una vez desde el editor.
+ * configurarEnlaceProbador_('https://...'), ejecutado manualmente desde el editor.
  * --------------------------------------------------------------------------------------------- */
-function configurarEnlaceProbador(url) {
+function configurarEnlaceProbador_(url) {
   url = String(url || '').trim();
   if (!/^https:\/\//.test(url)) throw new Error('La direccion debe empezar con https://');
   PropertiesService.getScriptProperties().setProperty('PROBADOR_URL', url);
@@ -61,7 +31,11 @@ function contarPor_(filas, campo) {
 /** Resumen sin datos personales (sin correos ni fotos). Cache de 5 minutos. */
 function obtenerResumenProbador(token) {
   var usuario = requiereSesion_(token);
-  if (!usuarioTienePermiso_(usuario, PERMISOS.CONTROL_CIERRE_GAS) && !usuarioTienePermiso_(usuario, PERMISOS.EJECUTAR_TAREAS_COLA)) throw new Error('Tu perfil no tiene acceso al Probador.');
+  if (!usuarioTienePermiso_(usuario, PERMISOS.CONTROL_CIERRE_GAS) &&
+      !usuarioTienePermiso_(usuario, PERMISOS.EJECUTAR_TAREAS_COLA) &&
+      !usuarioTienePermiso_(usuario, PERMISOS.LECTURA_CORTANA)) {
+    throw new Error('Tu perfil no tiene acceso al Probador.');
+  }
   return resumenProbador_();
 }
 
@@ -160,18 +134,4 @@ function gasUltimaValidacionProbador_() {
     });
   } catch (err) { console.warn('Última validación del Probador: ' + err); }
   return max;
-}
-
-function probarResumenProbador() { var r = resumenProbador_(); Logger.log(JSON.stringify(r, null, 1)); return r.ok; }
-
-/** Compara correos de la Bitacora contra la hoja Usuarios del Probador (solo lectura). */
-function compararUsuariosProbador() {
-  var buscar = ['meridiano054@gmail.com', 'tecnicomantenimiento573@gmail.com', 'conciergem103@gmail.com'];
-  var filas = filasProbador_(SpreadsheetApp.openById(PROBADOR_SHEET_ID), 'Usuarios');
-  var por = {}; filas.forEach(function (f) { por[String(f.Email).trim().toLowerCase()] = f; });
-  var out = buscar.map(function (c) { var f = por[c]; return c + ' -> ' + (f ? 'SI esta (rol ' + f.Rol + ', activo ' + f.Activo + ')' : 'FALTA en el Probador'); });
-  var otros = filas.filter(function (f) { return buscar.indexOf(String(f.Email).trim().toLowerCase()) < 0; })
-    .map(function (f) { return String(f.Nombre) + ' (' + f.Rol + ', activo ' + f.Activo + ') ' + String(f.Email).replace(/^(.{3}).*(@.*)$/, '$1***$2'); });
-  Logger.log(out.join('\n') + '\nOtros en el Probador:\n' + otros.join('\n'));
-  return out;
 }

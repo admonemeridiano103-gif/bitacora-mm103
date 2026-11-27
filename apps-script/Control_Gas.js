@@ -41,16 +41,6 @@ function moduloGasActivo_() {
   // La tarea del técnico se arma con los datos del Probador (solo lectura; ver Enlace_Probador.js). La pantalla
   // de administración local queda oculta y sus datos se conservan. El módulo local ya no se enciende por permisos.
   return true;
-  /* eslint-disable no-unreachable */
-  var tabla = leerTabla_(HOJAS.ROLES);
-  var activo = false;
-  tabla.filas.forEach(function (f) {
-    if (f.obj.clave_permiso !== PERMISOS.CONTROL_CIERRE_GAS) return;
-    tabla.encabezados.slice(2).forEach(function (rol) {
-      if (f.obj[rol] === true || f.obj[rol] === 'TRUE') activo = true;
-    });
-  });
-  return activo;
 }
 
 function estadoModuloGas(token) {

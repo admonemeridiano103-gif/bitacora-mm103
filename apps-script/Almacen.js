@@ -23,7 +23,8 @@ function listarAlmacen(token) {
   var tienePermiso = usuarioTienePermiso_(usuario, PERMISOS.REGISTRAR_ENTRADA_MATERIAL) ||
     usuarioTienePermiso_(usuario, PERMISOS.REGISTRAR_SALIDA_MATERIAL) ||
     usuarioTienePermiso_(usuario, PERMISOS.REGISTRAR_CONSUMO_MATERIAL) ||
-    usuarioTienePermiso_(usuario, PERMISOS.AUDITORIA_INVENTARIO);
+    usuarioTienePermiso_(usuario, PERMISOS.AUDITORIA_INVENTARIO) ||
+    usuarioTienePermiso_(usuario, PERMISOS.LECTURA_CORTANA);
   if (!tienePermiso) throw new Error('Tu perfil no tiene acceso al almacén.');
   return leerTabla_('ALMACEN_CATALOGO_MATERIALES').filas.map(function (f) { return f.obj; })
     .sort(function (a, b) { return String(a.nombre || '').localeCompare(String(b.nombre || '')); });

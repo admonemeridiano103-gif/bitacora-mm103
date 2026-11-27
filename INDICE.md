@@ -94,7 +94,7 @@ Los `vista_*` no contienen scriptlets (`<? ?>`), así que `incluir_()` los inser
 | `js_usuarios.html` | Usuarios, horarios, matriz de permisos (tabla + tarjetas sincronizadas por `data-clave`/`data-rol`; revierte la casilla si el servidor rechaza) y auditoría (filtros y paginación en el cliente sobre los últimos 300 movimientos que pide `js_nucleo`) | — | EDITAR_PERMISOS_ROLES (servidor) | js_nucleo |
 | `js_almacen.html`, `js_equipos.html`, `js_tickets_comida.html`, `js_gas.html`, `js_reportes.html` | Cliente de cada módulo | — | — | js_nucleo |
 | `js_historial.html` | Cliente del historial (Fase 5); usa `descargarBlobReporte_`/`base64ABlobReporte_` de `js_reportes` y `fechaLocalIso_` de `js_usuarios`; carga SheetJS bajo demanda | — | — | js_nucleo, js_reportes, js_usuarios |
-| `pruebas/sim_cola.js`, `pruebas/sim_historial.js`, `pruebas/sim_comparativa.js` | Simulaciones con hojas en memoria y datos ficticios (no tocan Google): `node pruebas/sim_cola.js apps-script` | — | — | apps-script/*.js |
+| `pruebas/sim_cola.js`, `pruebas/sim_historial.js`, `pruebas/sim_comparativa.js`, `pruebas/sim_seguridad.js` | Simulaciones con hojas en memoria y datos ficticios (no tocan Google): `node pruebas/sim_cola.js apps-script` | — | — | apps-script/*.js |
 | PWA: `puente.js` | Emula `google.script.run`; caché, bandeja de salida, sincronización, pastilla de estado | IndexedDB `bitacora_mm103` (meta, cache, outbox, errores) | — | Api_Offline |
 | PWA: `index.html` (raíz) | Cargador: baja `fuente`, inyecta puente y piel | — | — | puente, piel |
 | PWA: `piel.css` | Estilo móvil; tablas a tarjetas con 820 px o menos | — | — | — |
@@ -194,9 +194,9 @@ Constantes globales: `HOJAS` (~L31), `PERMISOS` (~L48), `ESTADOS_*` (~L66), par�
 
 ### 4.2 `Auth_Usuarios.js`
 
-- **Permisos y roles**: `rolesDisponibles_()` / `rolesDisponibles(token)`, `obtenerPermisos(rol)` (cache 30 min), `obtenerMatrizPermisos(token)`, `actualizarPermiso(token, clave, rol, valor)`, `usuarioTienePermiso_(usuario, clave)`.
-- **Criptografía**: `generarSal_()`, `hashPassword_(password, sal)`, `generarCodigoVerificacion_()`, `generarTokenSesion_()`.
-- **Activación / recuperación**: `solicitarCodigoAcceso(identificador)`, `crearCredenciales(correo, codigo, usuario, password)`, `restablecerPassword(...)`, `enviarCorreoCodigo_()`.
+- **Permisos y roles**: `rolesDisponibles_()` / `rolesDisponibles(token)`, `obtenerPermisos(rol)` (cache 30 min), `obtenerMatrizPermisos(token)`, `actualizarPermiso(token, clave, rol, valor)`, `usuarioTienePermiso_(usuario, clave)` (incluye `LECTURA_CORTANA` de solo lectura).
+- **Criptografía**: `generarSal_()`, `hashPassword_(password, sal)`, `generarCodigoVerificacion_()` (SHA-256 sobre UUID), `generarTokenSesion_()`.
+- **Activación / recuperación**: `solicitarCodigoAcceso(identificador)`, `validarCodigoConLimite_(encontrado, codigo)` (límite de 5 intentos con bloqueo temporal), `crearCredenciales(correo, codigo, usuario, password)`, `restablecerPassword(...)`, `enviarCorreoCodigo_()`.
 - **Sesiones**: `crearSesion_()`, `validarToken_(token)`, `requiereSesion_()`, `requierePermiso_()`, `login()`, `validarSesion()`, `cerrarSesion()`, `invalidarSesionesDeUsuario_()`.
 - **Cuenta propia**: `cambiarMiPassword()`, `cambiarMiUsuario()`.
 - **Administración**: `altaUsuario()`, `editarUsuario()`, `cambiarEstadoUsuario()` (baja lógica, nunca borra), `regenerarCodigoUsuario()`, `listarUsuarios()`, `obtenerUsuario()`, `listarHorarios()`, `guardarHorario()`, `listarAuditoriaReciente(token, limite)`.
@@ -257,7 +257,7 @@ Hojas `MEDIDORES` y `LECTURAS_MEDIDORES`, fotos en Drive. `crearHojasLecturasMed
 ### 4.11 `Api_Offline.js`
 
 - `doPost(e)` (~L39): enruta `ping`, `fuente`, `login`, `call`, `ops`, `snapshot`, `cerrarSesion`.
-- `apiCall_(fn, args)`: ejecuta cualquier función global **excepto** `API_PROHIBIDAS`.
+- `apiCall_(fn, args)`: ejecuta solo funciones de la lista blanca `API_PERMITIDAS` y exige token cuando no está en `API_SIN_TOKEN` (`API_OFFLINE_VERSION = 'F3.0-2026.11.27'`).
 - `apiOps_(ops)`: aplica cambios sin internet; deduplica por `op_id` en `SYNC_LOG`; sustituye la hora del servidor por la del dispositivo (`conHoraDispositivo_`).
 - `apiFuente_()`: entrega el HTML completo y un hash para que la PWA detecte cambios.
 - `apiSnapshot_(token)`: paquete de datos para trabajo offline.

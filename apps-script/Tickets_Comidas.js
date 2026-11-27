@@ -70,9 +70,12 @@ function listarTickets(token) {
   var usuario = requiereSesion_(token);
   var tienePermiso = usuarioTienePermiso_(usuario, PERMISOS.ENVIAR_TICKET) ||
     usuarioTienePermiso_(usuario, PERMISOS.ATENDER_TICKET) ||
-    usuarioTienePermiso_(usuario, PERMISOS.CARGAR_MODIFICAR_TAREAS);
+    usuarioTienePermiso_(usuario, PERMISOS.CARGAR_MODIFICAR_TAREAS) ||
+    usuarioTienePermiso_(usuario, PERMISOS.LECTURA_CORTANA);
   if (!tienePermiso) throw new Error('Tu perfil no tiene acceso a los tickets.');
-  var esGeneral = usuarioTienePermiso_(usuario, PERMISOS.CARGAR_MODIFICAR_TAREAS) || usuarioTienePermiso_(usuario, PERMISOS.ATENDER_TICKET);
+  var esGeneral = usuarioTienePermiso_(usuario, PERMISOS.CARGAR_MODIFICAR_TAREAS) ||
+    usuarioTienePermiso_(usuario, PERMISOS.ATENDER_TICKET) ||
+    usuarioTienePermiso_(usuario, PERMISOS.LECTURA_CORTANA);
   var pesoPrioridad = { Alta: 0, Media: 1, Baja: 2 };
   var usuarios = leerTabla_(HOJAS.USUARIOS).filas.map(function (f) { return f.obj; });
   function nombrePorId_(id) {

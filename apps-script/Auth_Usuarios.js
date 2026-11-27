@@ -85,9 +85,11 @@ function hashPassword_(password, sal) {
 }
 
 function generarCodigoVerificacion_() {
-  var min = Math.pow(10, LONGITUD_CODIGO - 1);
-  var max = Math.pow(10, LONGITUD_CODIGO) - 1;
-  return String(Math.floor(min + Math.random() * (max - min + 1)));
+  var seed = Utilities.getUuid() + ':' + Date.now() + ':' + Utilities.getUuid();
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed);
+  var num = ((bytes[0] & 0x7f) << 24) | ((bytes[1] & 0xff) << 16) | ((bytes[2] & 0xff) << 8) | (bytes[3] & 0xff);
+  var mod = Math.pow(10, LONGITUD_CODIGO);
+  return ('000000' + (num % mod)).slice(-LONGITUD_CODIGO);
 }
 
 function generarTokenSesion_() {
@@ -160,10 +162,13 @@ function solicitarCodigoAcceso(identificador) {
   if (obj.estado !== 'Activo') {
     return { ok: false, mensaje: 'Tu cuenta está desactivada. Contacta a un administrador.' };
   }
+  if (obj.bloqueado_hasta && new Date(obj.bloqueado_hasta).getTime() > Date.now()) {
+    return { ok: false, mensaje: 'Cuenta bloqueada temporalmente por varios intentos fallidos. Espera unos minutos antes de solicitar otro código.' };
+  }
 
   var codigo = generarCodigoVerificacion_();
   var expira = new Date(Date.now() + DURACION_CODIGO_MINUTOS * 60000);
-  escribirCamposFila_(encontrado, { token_codigo: codigo, token_expira: expira });
+  escribirCamposFila_(encontrado, { token_codigo: codigo, token_expira: expira, intentos_fallidos: 0 });
 
   var yaTieneCredenciales = !!obj.password_hash;
   enviarCorreoCodigo_(obj.correo, obj.nombre_completo, codigo, yaTieneCredenciales ? 'recuperacion' : 'activacion');
@@ -175,6 +180,31 @@ function solicitarCodigoAcceso(identificador) {
   };
 }
 
+function validarCodigoConLimite_(encontrado, codigo) {
+  var obj = encontrado.fila.obj;
+  if (obj.bloqueado_hasta && new Date(obj.bloqueado_hasta).getTime() > Date.now()) {
+    throw new Error('Cuenta bloqueada temporalmente por varios intentos fallidos. Espera unos minutos antes de intentar de nuevo.');
+  }
+  if (!obj.token_codigo || !obj.token_expira || new Date(obj.token_expira).getTime() < Date.now()) {
+    throw new Error('El código venció o no es válido. Solicita uno nuevo.');
+  }
+  if (String(obj.token_codigo).trim() !== String(codigo || '').trim()) {
+    var intentos = (parseInt(obj.intentos_fallidos, 10) || 0) + 1;
+    if (intentos >= MAX_INTENTOS_FALLIDOS) {
+      escribirCamposFila_(encontrado, {
+        intentos_fallidos: 0,
+        bloqueado_hasta: new Date(Date.now() + BLOQUEO_MINUTOS * 60000),
+        token_codigo: '',
+        token_expira: ''
+      });
+      registrarAuditoria_(obj.id_usuario, obj.correo, 'CODIGO_BLOQUEADO', 'USUARIOS', obj.id_usuario, '', '');
+      throw new Error('Demasiados intentos fallidos. El código fue invalidado; espera unos minutos y solicita uno nuevo.');
+    }
+    escribirCamposFila_(encontrado, { intentos_fallidos: intentos });
+    throw new Error('El código no es correcto.');
+  }
+}
+
 /** Segundo paso para una cuenta NUEVA: valida el código y fija usuario + contraseña elegidos por la persona. */
 function crearCredenciales(correo, codigo, usuarioDeseado, password) {
   if (!columnasAuthListas_()) throw new Error(MENSAJE_AUTH_NO_PREPARADA_);
@@ -183,12 +213,7 @@ function crearCredenciales(correo, codigo, usuarioDeseado, password) {
   if (!encontrado) throw new Error('Ese correo no está dado de alta.');
   var obj = encontrado.fila.obj;
 
-  if (!obj.token_codigo || String(obj.token_codigo).trim() !== String(codigo).trim()) {
-    throw new Error('El código no es correcto.');
-  }
-  if (!obj.token_expira || new Date(obj.token_expira).getTime() < Date.now()) {
-    throw new Error('El código venció. Solicita uno nuevo.');
-  }
+  validarCodigoConLimite_(encontrado, codigo);
 
   var usuario = String(usuarioDeseado || '').trim().toLowerCase();
   if (!validarUsuario_(usuario)) {
@@ -229,12 +254,7 @@ function restablecerPassword(identificador, codigo, nuevaPassword) {
   if (!encontrado) throw new Error('Ese correo o usuario no está dado de alta.');
   var obj = encontrado.fila.obj;
 
-  if (!obj.token_codigo || String(obj.token_codigo).trim() !== String(codigo).trim()) {
-    throw new Error('El código no es correcto.');
-  }
-  if (!obj.token_expira || new Date(obj.token_expira).getTime() < Date.now()) {
-    throw new Error('El código venció. Solicita uno nuevo.');
-  }
+  validarCodigoConLimite_(encontrado, codigo);
   if (!validarPassword_(nuevaPassword)) {
     throw new Error('La contraseña debe tener al menos 8 caracteres.');
   }

@@ -461,7 +461,8 @@ function listarColaDelDia(token, fecha, incluirOcultos) {
   var usuario = requiereSesion_(token);
   var tienePermiso = usuarioTienePermiso_(usuario, PERMISOS.EJECUTAR_TAREAS_COLA) ||
     usuarioTienePermiso_(usuario, PERMISOS.CARGAR_MODIFICAR_TAREAS) ||
-    usuarioTienePermiso_(usuario, PERMISOS.GENERAR_CODIGO_SALTO);
+    usuarioTienePermiso_(usuario, PERMISOS.GENERAR_CODIGO_SALTO) ||
+    usuarioTienePermiso_(usuario, PERMISOS.LECTURA_CORTANA);
   if (!tienePermiso) throw new Error('Tu perfil no tiene acceso a la cola de trabajo diario.');
 
   fecha = fecha || fechaHoy_();

@@ -23,15 +23,52 @@
  * ============================================================================
  */
 
-var API_OFFLINE_VERSION = 'F2.1-2026.10.30';
+var API_OFFLINE_VERSION = 'F3.0-2026.11.27';
 var HOJA_SYNC_LOG = 'SYNC_LOG';
 var HOJA_SESIONES_DISPOSITIVO = 'SESIONES_DISPOSITIVO';
 var DURACION_SESION_DISPOSITIVO_DIAS = 30;
 
-// Funciones públicas que NO se pueden llamar desde la PWA (mantenimiento / disparadores).
-var API_PROHIBIDAS = {
-  doGet: 1, doPost: 1, onOpen: 1, prepararAutenticacion: 1, crearHojasFuturas: 1, crearHojasBloque2: 1,
-  rolloverJornadaProgramado: 1, regenerarIconoApp: 1, prepararApiOffline: 1, probarApiOffline: 1
+// Lista blanca explícita de funciones públicas invocables vía API (call / ops).
+// Toda función de mantenimiento, prueba, editor o fuera de esta lista queda rechazada.
+var API_PERMITIDAS = {
+  // Auth sin token (coinciden con API_SIN_TOKEN; incluye login usado por SERV)
+  login: 1, solicitarCodigoAcceso: 1, crearCredenciales: 1, restablecerPassword: 1, obtenerPermisos: 1,
+  // Auth, usuarios, horarios y auditoría
+  validarSesion: 1, cerrarSesion: 1, cambiarMiPassword: 1, cambiarMiUsuario: 1,
+  rolesDisponibles: 1, obtenerMatrizPermisos: 1, actualizarPermiso: 1,
+  listarUsuarios: 1, obtenerUsuario: 1, altaUsuario: 1, editarUsuario: 1,
+  cambiarEstadoUsuario: 1, regenerarCodigoUsuario: 1,
+  listarHorarios: 1, guardarHorario: 1, listarAuditoriaReciente: 1,
+  // Almacén
+  listarAlmacen: 1, guardarMaterialAlmacen: 1, ajustarExistenciaMaterial: 1,
+  registrarEntradaMaterial: 1, registrarSalidaMaterial: 1, registrarConsumoMaterial: 1,
+  subirFotoMaterialAlmacen: 1, prestarHerramienta: 1, devolverHerramienta: 1,
+  listarPrestamosHerramientaMios: 1,
+  // Checklist de equipos
+  obtenerDefinicionLecturasEquipo: 1, listarCatalogoEquipos: 1,
+  listarChecklistEquiposDelDia: 1, registrarLecturaEquipo: 1,
+  // Catálogo, trabajos extra, cola, saltos y reapertura
+  listarCatalogoTareas: 1, obtenerTareaDetalle: 1, guardarTarea: 1, cambiarActivoTarea: 1,
+  guardarPaso: 1, eliminarPaso: 1, guardarMaterialTarea: 1, eliminarMaterialTarea: 1,
+  listarTrabajosExtra: 1, guardarTrabajoExtra: 1, cambiarEstadoTrabajoExtra: 1,
+  proximasRevisionesProgramadas: 1, listarColaDelDia: 1,
+  tomarTarea: 1, tomarSiguienteTarea: 1, reanudarTareaPausada: 1, pausarTareaManual: 1,
+  completarTarea: 1, solicitarCodigoSalto: 1, generarCodigoSalto: 1, saltarTareaConCodigo: 1,
+  moverTicketEnCola: 1, moverTareaEnCola: 1, devolverTareaACola: 1,
+  ejecutarCierreJornadaManual: 1, reabrirTrabajoCompletado: 1,
+  // Tickets y comidas
+  listarDestinatariosTicket: 1, listarTickets: 1, crearTicket: 1,
+  atenderTicket: 1, editarTicket: 1, cancelarTicket: 1,
+  iniciarComida: 1, terminarComida: 1, obtenerEstadoComidaHoy: 1, listarComidasHoyTodos: 1,
+  // Reportes e historial
+  opcionesFiltrosReporte: 1, obtenerDashboard: 1, obtenerDatosReporteExcel: 1,
+  guardarExcelReporteEnDrive: 1, generarReportePdf: 1,
+  actualizarHistorialTrabajos: 1, obtenerHistorialTrabajos: 1,
+  obtenerHistorialParaExcel: 1, generarHistorialPdf: 1,
+  // Gas y puente Probador (solo operación vigente)
+  estadoModuloGas: 1, obtenerResumenProbador: 1, obtenerTareaGas: 1, registrarAccionGas: 1,
+  // Configuración
+  listarConfig: 1, actualizarConfig: 1
 };
 // Funciones públicas que no reciben token como primer argumento.
 var API_SIN_TOKEN = { login: 1, solicitarCodigoAcceso: 1, crearCredenciales: 1, restablecerPassword: 1, obtenerPermisos: 1 };
@@ -202,7 +239,7 @@ function apiCerrarSesion_(tokenDisp) {
 // Llamadas a las funciones de la app
 // ----------------------------------------------------------------------------
 function apiFuncionPermitida_(fn) {
-  return typeof fn === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(fn) && !API_PROHIBIDAS[fn] &&
+  return typeof fn === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(fn) && !!API_PERMITIDAS[fn] &&
     typeof globalThis[fn] === 'function';
 }
 
@@ -212,7 +249,8 @@ function ejecutarFuncionApp_(fn, args) {
   args = Array.isArray(args) ? args.slice() : [];
   var tokenDisp = null;
   if (fn === 'cerrarSesion') return apiCerrarSesion_(args[0]);
-  if (!API_SIN_TOKEN[fn] && args.length) {
+  if (!API_SIN_TOKEN[fn]) {
+    if (!args.length || !args[0]) throw new Error('SESION_INVALIDA: falta token de sesión.');
     var s = sesionDispositivo_(args[0]);
     if (s) { tokenDisp = args[0]; args[0] = s.token; }
   }

@@ -420,13 +420,13 @@ function cargarSeccion_(idSeccion) {
 
 function mostrarError(err) {
   var div = document.getElementById('avisoGeneral');
-  div.innerHTML = '<div class="aviso error">' + (err && err.message ? err.message : err) + '</div>';
+  div.innerHTML = '<div class="aviso error">' + escapar_(err && err.message ? err.message : err) + '</div>';
   setTimeout(function () { div.innerHTML = ''; }, 6000);
 }
 
 function mostrarExito(msg) {
   var div = document.getElementById('avisoGeneral');
-  div.innerHTML = '<div class="aviso exito">' + msg + '</div>';
+  div.innerHTML = '<div class="aviso exito">' + escapar_(msg) + '</div>';
   setTimeout(function () { div.innerHTML = ''; }, 4000);
 }
 

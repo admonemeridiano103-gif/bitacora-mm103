@@ -4,7 +4,7 @@
 // Solo LEE las hojas existentes; no modifica ningún dato de operación.
 // ============================================================================
 
-var PERMISOS_REPORTES_ = ['ALTA_BAJA_USUARIOS', 'CARGAR_MODIFICAR_TAREAS', 'AUDITORIA_INVENTARIO', 'GENERAR_CODIGO_SALTO'];
+var PERMISOS_REPORTES_ = ['ALTA_BAJA_USUARIOS', 'CARGAR_MODIFICAR_TAREAS', 'AUDITORIA_INVENTARIO', 'GENERAR_CODIGO_SALTO', 'LECTURA_CORTANA'];
 
 function puedeVerReportes_(usuario) {
   return PERMISOS_REPORTES_.some(function (p) { return usuarioTienePermiso_(usuario, p); });
