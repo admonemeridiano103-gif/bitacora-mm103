@@ -79,7 +79,35 @@ function pintarMatrizPermisos(matriz) {
   html += '</tbody>';
   document.getElementById('tablaPermisos').innerHTML = html;
   document.getElementById('permTarjetas').innerHTML = tarjetas || '<p class="pequeno">Sin permisos.</p>';
+  var cortanaWrap = document.getElementById('permCortanaWrap');
+  if (cortanaWrap) {
+    var tieneColCortana = (matriz.roles || []).indexOf('CORTANA') !== -1;
+    var tienePermCortana = (matriz.filas || []).some(function (f) { return f.clave_permiso === 'LECTURA_CORTANA'; });
+    var puedeEditarPerm = ESTADO.usuarioActual && ESTADO.usuarioActual.permisos && ESTADO.usuarioActual.permisos.EDITAR_PERMISOS_ROLES;
+    if (!tieneColCortana || !tienePermCortana) {
+      cortanaWrap.innerHTML = puedeEditarPerm
+        ? '<div class="aviso" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +
+          '<span>Agrega el rol <b>CORTANA</b> con acceso inicial de solo lectura (<code>LECTURA_CORTANA</code>). Después podrás activarle cualquier permiso en esta matriz.</span>' +
+          '<button class="primario" id="btnPrepararCortana" onclick="prepararRolCortanaUI()">+ Preparar rol CORTANA</button></div>'
+        : '<p class="pequeno">El rol CORTANA aún no está preparado en la matriz.</p>';
+    } else {
+      cortanaWrap.innerHTML = '<p class="pequeno">Rol <b>CORTANA</b> listo en la matriz: puedes activar o desactivar cualquier permiso en esta tabla en cualquier momento.</p>';
+    }
+  }
   filtrarPermisosMovil();
+}
+
+function prepararRolCortanaUI() {
+  var btn = document.getElementById('btnPrepararCortana');
+  if (btn) { btn.disabled = true; btn.textContent = 'Preparando CORTANA…'; }
+  google.script.run.withSuccessHandler(function (res) {
+    if (res && res.matriz) pintarMatrizPermisos(res.matriz);
+    cargarRolesYHorarios_();
+    mostrarExito((res && res.mensaje) || 'Rol CORTANA preparado.');
+  }).withFailureHandler(function (err) {
+    if (btn) { btn.disabled = false; btn.textContent = '+ Preparar rol CORTANA'; }
+    mostrarError(err);
+  }).prepararRolCortanaAdmin(TOKEN);
 }
 
 function filtrarPermisosMovil() {

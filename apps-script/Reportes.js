@@ -468,3 +468,302 @@ function generarReportePdf(token, filtros) {
   registrarAuditoria_(usuario.id_usuario, usuario.correo, 'EXPORTAR_REPORTE_PDF', 'REPORTES', '', '', r.filtros.desde + ' a ' + r.filtros.hasta);
   return { ok: true, nombre: nombre, base64: Utilities.base64Encode(pdf.getBytes()), url: url };
 }
+
+// ----------------------------------------------------------------------------
+// RESUMEN DEDICADO DE CONSUMO Y EXISTENCIAS DE ALMACÉN (Paso 3B)
+// ----------------------------------------------------------------------------
+
+function numAlmacenReporte_(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  var n = Number(v);
+  return isNaN(n) ? null : n;
+}
+
+function construirResumenAlmacen_(filtros) {
+  filtros = filtros || {};
+  var hoy = fechaHoy_();
+  var desde = filtros.desde || hoy.substring(0, 8) + '01';
+  var hasta = filtros.hasta || hoy;
+  if (desde > hasta) { var t = desde; desde = hasta; hasta = t; }
+  var filtroUsuario = String(filtros.usuario_id || '');
+
+  var usuarios = {};
+  leerTablaSiExiste_(HOJAS.USUARIOS).filas.forEach(function (f) {
+    usuarios[f.obj.id_usuario] = f.obj.nombre_completo || f.obj.correo || f.obj.id_usuario;
+  });
+  var nombreUsuario = function (id) { return usuarios[id] || id || '(sin asignar)'; };
+
+  var tareas = {};
+  leerTablaSiExiste_(HOJAS.CAT_TAREAS).filas.forEach(function (f) {
+    tareas[f.obj.tarea_id] = f.obj.nombre_tarea || f.obj.tarea_id;
+  });
+  var extras = {};
+  leerTablaSiExiste_(HOJAS.EXTRA).filas.forEach(function (f) {
+    extras[f.obj.id] = f.obj.descripcion || f.obj.id;
+  });
+  var tickets = {};
+  leerTablaSiExiste_('TICKETS_INDICACIONES').filas.forEach(function (f) {
+    tickets[f.obj.ticket_id] = f.obj.mensaje || f.obj.ticket_id;
+  });
+  var colaTrabajo = {};
+  leerTablaSiExiste_(HOJAS.COLA).filas.forEach(function (f) {
+    var o = f.obj;
+    var nom = '';
+    if (o.tipo_origen === 'Ticket' && o.origen_id && tickets[o.origen_id]) nom = 'Ticket: ' + tickets[o.origen_id];
+    else if (o.tipo_origen === 'Extra' && o.origen_id && extras[o.origen_id]) nom = 'Extra: ' + extras[o.origen_id];
+    else if (o.tipo_origen === 'Gas') nom = 'Control de gas';
+    else nom = tareas[o.tarea_id] || o.tarea_id || o.registro_id;
+    colaTrabajo[o.registro_id] = nom;
+  });
+  var nombreTarea = function (idRel) {
+    if (!idRel) return '(sin tarea vinculada)';
+    return colaTrabajo[idRel] || tareas[idRel] || extras[idRel] || tickets[idRel] || String(idRel);
+  };
+
+  var materiales = {};
+  var porMaterialMapa = {};
+  var bajoStock = [];
+  var totalCatalogo = 0;
+
+  leerTablaSiExiste_('ALMACEN_CATALOGO_MATERIALES').filas.forEach(function (f) {
+    var o = f.obj;
+    if (!o.material_id) return;
+    totalCatalogo++;
+    var stockAct = numAlmacenReporte_(o.stock_actual);
+    if (stockAct === null) stockAct = numAlmacenReporte_(o.existencia_actual);
+    if (stockAct === null) stockAct = 0;
+    var stockMin = numAlmacenReporte_(o.stock_minimo);
+    var bajo = (stockMin !== null && stockAct <= stockMin);
+    var mat = {
+      material_id: o.material_id,
+      nombre: o.nombre || o.material_id,
+      unidad: o.unidad_medida || '',
+      tipo: o.tipo || 'Consumible',
+      ubicacion: o.ubicacion || '',
+      stock_actual: stockAct,
+      stock_minimo: stockMin,
+      bajo_stock: bajo
+    };
+    materiales[o.material_id] = mat;
+    porMaterialMapa[o.material_id] = {
+      material_id: mat.material_id,
+      material: mat.nombre,
+      unidad: mat.unidad,
+      tipo: mat.tipo,
+      entradas: 0,
+      salidas: 0,
+      consumos: 0,
+      total_egresos: 0,
+      stock_actual: mat.stock_actual,
+      stock_minimo: mat.stock_minimo,
+      bajo_stock: mat.bajo_stock
+    };
+    if (bajo) {
+      bajoStock.push({
+        material_id: mat.material_id,
+        material: mat.nombre,
+        unidad: mat.unidad,
+        ubicacion: mat.ubicacion,
+        stock_actual: mat.stock_actual,
+        stock_minimo: mat.stock_minimo,
+        faltante: Math.max(0, Math.round((stockMin - stockAct) * 100) / 100)
+      });
+    }
+  });
+  bajoStock.sort(function (a, b) {
+    return (a.stock_actual - a.stock_minimo) - (b.stock_actual - b.stock_minimo);
+  });
+
+  var resumen = {
+    total_movimientos: 0,
+    entradas_cant: 0,
+    salidas_cant: 0,
+    consumos_cant: 0,
+    entradas_movs: 0,
+    salidas_movs: 0,
+    consumos_movs: 0,
+    materiales_distintos: 0,
+    materiales_bajo_stock: bajoStock.length,
+    total_catalogo: totalCatalogo
+  };
+  var porTecnicoMapa = {};
+  var porTareaMapa = {};
+  var movimientos = [];
+  var materialesConMov = {};
+
+  leerTablaSiExiste_('ALMACEN_MOVIMIENTOS').filas.forEach(function (f) {
+    var o = f.obj;
+    var fecha = fechaClaveReporte_(o.fecha_hora);
+    if (!enRango_(fecha, desde, hasta)) return;
+    if (filtroUsuario && o.usuario_id !== filtroUsuario) return;
+
+    var tipoMov = String(o.tipo || o.tipo_movimiento || '');
+    var cant = Number(o.cantidad) || 0;
+    var mat = materiales[o.material_id] || {
+      material_id: o.material_id || '',
+      nombre: o.material_id || '(desconocido)',
+      unidad: '',
+      tipo: '',
+      stock_actual: 0,
+      stock_minimo: null,
+      bajo_stock: false
+    };
+    if (!porMaterialMapa[mat.material_id]) {
+      porMaterialMapa[mat.material_id] = {
+        material_id: mat.material_id,
+        material: mat.nombre,
+        unidad: mat.unidad,
+        tipo: mat.tipo,
+        entradas: 0,
+        salidas: 0,
+        consumos: 0,
+        total_egresos: 0,
+        stock_actual: mat.stock_actual,
+        stock_minimo: mat.stock_minimo,
+        bajo_stock: mat.bajo_stock
+      };
+    }
+
+    resumen.total_movimientos++;
+    materialesConMov[mat.material_id] = true;
+    var pm = porMaterialMapa[mat.material_id];
+    var tecId = o.usuario_id || '';
+    var tecNom = nombreUsuario(tecId);
+    var pt = porTecnicoMapa[tecNom] || (porTecnicoMapa[tecNom] = {
+      usuario_id: tecId, tecnico: tecNom, movimientos: 0, consumos: 0, salidas: 0, entradas: 0, total_egresos: 0
+    });
+    pt.movimientos++;
+
+    if (tipoMov === 'Entrada') {
+      resumen.entradas_cant += cant; resumen.entradas_movs++;
+      pm.entradas += cant; pt.entradas += cant;
+    } else if (tipoMov === 'Salida') {
+      resumen.salidas_cant += cant; resumen.salidas_movs++;
+      pm.salidas += cant; pm.total_egresos += cant;
+      pt.salidas += cant; pt.total_egresos += cant;
+    } else {
+      resumen.consumos_cant += cant; resumen.consumos_movs++;
+      pm.consumos += cant; pm.total_egresos += cant;
+      pt.consumos += cant; pt.total_egresos += cant;
+    }
+
+    if (tipoMov !== 'Entrada') {
+      var idRel = o.tarea_relacionada_id || '';
+      var nomT = nombreTarea(idRel);
+      var keyT = idRel ? (idRel + '|' + nomT) : '(sin tarea)';
+      var pta = porTareaMapa[keyT] || (porTareaMapa[keyT] = {
+        tarea_id: idRel, tarea: nomT, cantidad: 0, movimientos: 0
+      });
+      pta.cantidad += cant;
+      pta.movimientos++;
+    }
+
+    movimientos.push({
+      fecha: fechaHoraTextoReporte_(o.fecha_hora),
+      fecha_clave: fecha,
+      movimiento_id: o.movimiento_id || '',
+      material_id: mat.material_id,
+      material: mat.nombre,
+      unidad: mat.unidad,
+      tipo: tipoMov,
+      cantidad: cant,
+      tecnico: tecNom,
+      tarea: nombreTarea(o.tarea_relacionada_id),
+      notas: o.notas || ''
+    });
+  });
+
+  resumen.materiales_distintos = Object.keys(materialesConMov).length;
+  resumen.entradas_cant = Math.round(resumen.entradas_cant * 100) / 100;
+  resumen.salidas_cant = Math.round(resumen.salidas_cant * 100) / 100;
+  resumen.consumos_cant = Math.round(resumen.consumos_cant * 100) / 100;
+
+  var porMaterial = Object.keys(porMaterialMapa).map(function (k) { return porMaterialMapa[k]; })
+    .filter(function (m) { return m.entradas > 0 || m.salidas > 0 || m.consumos > 0 || m.bajo_stock; })
+    .sort(function (a, b) { return (b.total_egresos - a.total_egresos) || String(a.material).localeCompare(String(b.material)); });
+  var porTecnico = Object.keys(porTecnicoMapa).map(function (k) { return porTecnicoMapa[k]; })
+    .sort(function (a, b) { return (b.total_egresos - a.total_egresos) || (b.movimientos - a.movimientos); });
+  var porTarea = Object.keys(porTareaMapa).map(function (k) { return porTareaMapa[k]; })
+    .sort(function (a, b) { return (b.cantidad - a.cantidad) || (b.movimientos - a.movimientos); });
+  movimientos.sort(function (a, b) { return String(b.fecha).localeCompare(String(a.fecha)); });
+
+  return {
+    ok: true,
+    generado: fechaHoraTextoReporte_(new Date()),
+    filtros: { desde: desde, hasta: hasta, usuario_id: filtroUsuario, usuario: filtroUsuario ? nombreUsuario(filtroUsuario) : '' },
+    resumen: resumen,
+    bajoStock: bajoStock,
+    porMaterial: porMaterial,
+    porTecnico: porTecnico,
+    porTarea: porTarea,
+    movimientos: movimientos
+  };
+}
+
+function obtenerResumenAlmacen(token, filtros) {
+  requiereReportes_(token);
+  return construirResumenAlmacen_(filtros);
+}
+
+/** Genera el PDF dedicado de Almacén (consumos, técnicos, tareas y alertas de stock mínimo). */
+function generarReporteAlmacenPdf(token, filtros) {
+  var usuario = requiereReportes_(token);
+  var r = construirResumenAlmacen_(filtros);
+  var s = r.resumen;
+  var e = escHtmlReporte_;
+  function tabla_(titulo, columnas, filas, max) {
+    if (!filas.length) return '<h3>' + e(titulo) + '</h3><p class="vacio">Sin registros en el periodo.</p>';
+    var cuerpo = filas.slice(0, max || filas.length).map(function (f) {
+      return '<tr>' + f.map(function (v) { return '<td>' + e(v) + '</td>'; }).join('') + '</tr>';
+    }).join('');
+    var nota = (max && filas.length > max) ? '<p class="vacio">Se muestran ' + max + ' de ' + filas.length + ' registros.</p>' : '';
+    return '<h3>' + e(titulo) + '</h3><table><thead><tr>' + columnas.map(function (c) { return '<th>' + e(c) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + cuerpo + '</tbody></table>' + nota;
+  }
+  function kpi_(titulo, valor) { return '<td class="kpi"><div class="v">' + e(valor) + '</div><div class="t">' + e(titulo) + '</div></td>'; }
+  var filtrosTxt = 'Periodo: ' + r.filtros.desde + ' al ' + r.filtros.hasta + (r.filtros.usuario ? ' · Técnico: ' + r.filtros.usuario : '');
+
+  var html = '<html><head><meta charset="utf-8"><style>' +
+    'body{font-family:Arial,sans-serif;font-size:10px;color:#222;margin:24px;}' +
+    'h1{color:#1F4E78;font-size:18px;margin:0;}h2{color:#1F4E78;font-size:13px;margin:18px 0 6px;border-bottom:2px solid #1F4E78;padding-bottom:3px;}' +
+    'h3{font-size:11px;margin:12px 0 4px;color:#333;}.sub{color:#555;margin:2px 0 10px;}' +
+    'table{border-collapse:collapse;width:100%;margin-bottom:6px;}th{background:#1F4E78;color:#fff;text-align:left;padding:4px;font-size:9px;}' +
+    'td{border-bottom:1px solid #ddd;padding:3px 4px;font-size:9px;vertical-align:top;}' +
+    '.kpis td.kpi{border:1px solid #cfd8e3;text-align:center;padding:8px;width:16%;}.kpi .v{font-size:16px;font-weight:bold;color:#1F4E78;}.kpi .t{font-size:8px;color:#555;}' +
+    '.vacio{color:#777;font-style:italic;}.pie{margin-top:20px;color:#777;font-size:8px;}' +
+    '</style></head><body>' +
+    '<h1>Condominio Maestro Meridiano 103</h1>' +
+    '<div class="sub"><b>Reporte de Consumo y Existencias de Almacén</b> — ' + e(filtrosTxt) + '</div>' +
+    '<h2>Indicadores de Almacén</h2>' +
+    '<table class="kpis"><tr>' +
+    kpi_('Movimientos', s.total_movimientos) + kpi_('Consumos (unid.)', s.consumos_cant) + kpi_('Salidas préstamo', s.salidas_cant) +
+    kpi_('Entradas (unid.)', s.entradas_cant) + kpi_('Materiales usados', s.materiales_distintos) + kpi_('En bajo stock', s.materiales_bajo_stock) +
+    '</tr></table>' +
+    '<h2>Alertas de stock mínimo</h2>' +
+    tabla_('Materiales con existencia igual o menor al mínimo', ['Código', 'Material', 'Unidad', 'Ubicación', 'Stock actual', 'Stock mínimo', 'Faltante'],
+      r.bajoStock.map(function (b) { return [b.material_id, b.material, b.unidad, b.ubicacion, b.stock_actual, b.stock_minimo, b.faltante]; })) +
+    '<h2>Consumo por material</h2>' +
+    tabla_('Resumen por material del periodo', ['Código', 'Material', 'Unidad', 'Consumos', 'Salidas', 'Entradas', 'Stock actual', 'Mínimo'],
+      r.porMaterial.map(function (m) {
+        return [m.material_id, m.material, m.unidad, m.consumos, m.salidas, m.entradas, m.stock_actual, m.stock_minimo === null ? '—' : m.stock_minimo];
+      }), 80) +
+    '<h2>Consumo por técnico y por tarea</h2>' +
+    tabla_('Movimientos por técnico', ['Técnico', 'Movimientos', 'Consumos', 'Salidas', 'Entradas'],
+      r.porTecnico.map(function (p) { return [p.tecnico, p.movimientos, p.consumos, p.salidas, p.entradas]; })) +
+    tabla_('Consumo por tarea o trabajo', ['Tarea / Origen', 'Movimientos', 'Cantidad'],
+      r.porTarea.map(function (t) { return [t.tarea, t.movimientos, t.cantidad]; }), 50) +
+    '<h2>Detalle de movimientos recientes</h2>' +
+    tabla_('Bitácora de movimientos del periodo', ['Fecha', 'Código', 'Material', 'Tipo', 'Cantidad', 'Unidad', 'Técnico', 'Tarea', 'Notas'],
+      r.movimientos.map(function (mv) {
+        return [mv.fecha, mv.material_id, mv.material, mv.tipo, mv.cantidad, mv.unidad, mv.tecnico, mv.tarea, mv.notas];
+      }), 100) +
+    '<div class="pie">Generado el ' + e(r.generado) + ' por ' + e(usuario.nombre_completo || usuario.correo) + ' desde Bitácora de Mantenimiento MM103.</div>' +
+    '</body></html>';
+
+  var nombre = 'Reporte Almacen MM103 ' + r.filtros.desde + ' a ' + r.filtros.hasta + '.pdf';
+  var pdf = Utilities.newBlob(html, 'text/html', 'reporte_almacen.html').getAs('application/pdf').setName(nombre);
+  var url = '';
+  try { url = carpetaReportes_().createFile(pdf).getUrl(); } catch (err) { url = ''; }
+  registrarAuditoria_(usuario.id_usuario, usuario.correo, 'EXPORTAR_ALMACEN_PDF', 'REPORTES', '', '', r.filtros.desde + ' a ' + r.filtros.hasta);
+  return { ok: true, nombre: nombre, base64: Utilities.base64Encode(pdf.getBytes()), url: url };
+}

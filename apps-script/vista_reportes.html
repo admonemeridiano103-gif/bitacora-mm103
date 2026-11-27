@@ -18,8 +18,25 @@
 <div class="fila-botones" style="grid-column:1/-1;flex-wrap:wrap;">
 <button class="primario" id="rp_btnExcel" onclick="exportarReporteExcel()">⬇ Descargar Excel</button>
 <button class="primario" id="rp_btnPdf" onclick="exportarReportePdf()">⬇ Descargar PDF</button>
+<button class="secundario" id="rp_btnPdfAlmacen" onclick="exportarAlmacenPdf()">⬇ PDF Almacén</button>
 </div>
 </form>
 <div id="rp_estado"></div>
 <div id="rp_contenido"></div>
+
+<hr style="margin:24px 0;border:none;border-top:1px solid #d9e2ec;">
+<h3>Servicios: Lecturas de Agua, Gas y Cierres (Probador OCR)</h3>
+<p class="pequeno">Lectura directa de los registros del Probador OCR medidores. El consumo entre departamentos y los cierres de gas se calculan sin modificar la app de servicios.</p>
+<form class="formulario" onsubmit="return false;">
+<div><label>Servicio</label><select id="rps_servicio" onchange="actualizarDashboardServicios()"><option value="todos">Todos</option><option value="agua">Agua</option><option value="gas">Gas</option></select></div>
+<div><label>Periodo</label><select id="rps_periodo" onchange="actualizarDashboardServicios()"><option value="">Últimos por servicio</option></select></div>
+<div><label>Torre</label><select id="rps_torre" onchange="actualizarDashboardServicios()"><option value="">Todas</option></select></div>
+<div class="fila-botones" style="grid-column:1/-1;flex-wrap:wrap;">
+<button class="primario" onclick="actualizarDashboardServicios()">Actualizar servicios</button>
+<button class="primario" id="rps_btnExcel" onclick="exportarServiciosExcel()">⬇ Excel Servicios</button>
+<button class="primario" id="rps_btnPdf" onclick="exportarServiciosPdf()">⬇ PDF Servicios</button>
+</div>
+</form>
+<div id="rps_estado"></div>
+<div id="rps_contenido"></div>
 </div>

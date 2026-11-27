@@ -23,7 +23,7 @@
  * ============================================================================
  */
 
-var API_OFFLINE_VERSION = 'F3.0-2026.11.27';
+var API_OFFLINE_VERSION = 'F3.1-2026.11.27';
 var HOJA_SYNC_LOG = 'SYNC_LOG';
 var HOJA_SESIONES_DISPOSITIVO = 'SESIONES_DISPOSITIVO';
 var DURACION_SESION_DISPOSITIVO_DIAS = 30;
@@ -35,7 +35,7 @@ var API_PERMITIDAS = {
   login: 1, solicitarCodigoAcceso: 1, crearCredenciales: 1, restablecerPassword: 1, obtenerPermisos: 1,
   // Auth, usuarios, horarios y auditoría
   validarSesion: 1, cerrarSesion: 1, cambiarMiPassword: 1, cambiarMiUsuario: 1,
-  rolesDisponibles: 1, obtenerMatrizPermisos: 1, actualizarPermiso: 1,
+  rolesDisponibles: 1, obtenerMatrizPermisos: 1, actualizarPermiso: 1, prepararRolCortanaAdmin: 1,
   listarUsuarios: 1, obtenerUsuario: 1, altaUsuario: 1, editarUsuario: 1,
   cambiarEstadoUsuario: 1, regenerarCodigoUsuario: 1,
   listarHorarios: 1, guardarHorario: 1, listarAuditoriaReciente: 1,
@@ -63,6 +63,9 @@ var API_PERMITIDAS = {
   // Reportes e historial
   opcionesFiltrosReporte: 1, obtenerDashboard: 1, obtenerDatosReporteExcel: 1,
   guardarExcelReporteEnDrive: 1, generarReportePdf: 1,
+  obtenerResumenAlmacen: 1, generarReporteAlmacenPdf: 1,
+  listarPeriodosServicios: 1, obtenerDashboardServicios: 1,
+  obtenerDatosServiciosExcel: 1, generarServiciosPdf: 1,
   actualizarHistorialTrabajos: 1, obtenerHistorialTrabajos: 1,
   obtenerHistorialParaExcel: 1, generarHistorialPdf: 1,
   // Gas y puente Probador (solo operación vigente)

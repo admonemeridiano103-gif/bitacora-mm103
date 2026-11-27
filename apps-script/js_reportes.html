@@ -18,9 +18,11 @@ function cargarReportes_() {
         return '<option value="' + escapar_(a) + '">' + escapar_(a) + '</option>';
       }).join('');
       actualizarDashboard();
+      cargarServiciosReporte_();
     }).withFailureHandler(mostrarError).opcionesFiltrosReporte(TOKEN);
   } else {
     actualizarDashboard();
+    cargarServiciosReporte_();
   }
 }
 
@@ -266,5 +268,211 @@ function exportarReportePdf() {
     btn.disabled = false; btn.textContent = '⬇ Descargar PDF';
     mostrarError(err);
   }).generarReportePdf(TOKEN, filtrosReporte_());
+}
+
+function exportarAlmacenPdf() {
+  var btn = document.getElementById('rp_btnPdfAlmacen');
+  btn.disabled = true; btn.textContent = 'Generando PDF Almacén…';
+  google.script.run.withSuccessHandler(function (res) {
+    btn.disabled = false; btn.textContent = '⬇ PDF Almacén';
+    descargarBlobReporte_(base64ABlobReporte_(res.base64, 'application/pdf'), res.nombre);
+    estadoExportacion_('PDF de Almacén descargado' + (res.url ? ' y archivado en Drive (carpeta "MM103 - Reportes de Mantenimiento").' : '.'), res.url);
+  }).withFailureHandler(function (err) {
+    btn.disabled = false; btn.textContent = '⬇ PDF Almacén';
+    mostrarError(err);
+  }).generarReporteAlmacenPdf(TOKEN, filtrosReporte_());
+}
+
+// ----- Paso 3B: Servicios (Lecturas de Agua, Gas, Comparativa y Cierres — Probador OCR) -----
+function filtrosServicios_() {
+  var rp = filtrosReporte_();
+  return {
+    servicio: (document.getElementById('rps_servicio') || {}).value || 'todos',
+    periodoId: (document.getElementById('rps_periodo') || {}).value || '',
+    torre: (document.getElementById('rps_torre') || {}).value || '',
+    desde: rp.desde || '',
+    hasta: rp.hasta || ''
+  };
+}
+
+function estadoExportacionServicios_(msg, url) {
+  var el = document.getElementById('rps_estado');
+  if (!el) return;
+  el.innerHTML = msg ? '<div class="aviso exito">' + msg +
+    (url ? ' <a href="' + escapar_(url) + '" target="_blank">Abrir copia en Drive</a>' : '') + '</div>' : '';
+}
+
+function cargarServiciosReporte_() {
+  actualizarDashboardServicios();
+}
+
+function actualizarDashboardServicios() {
+  var cont = document.getElementById('rps_contenido');
+  if (!cont) return;
+  cont.innerHTML = '<p class="pequeno">Consultando Probador OCR medidores…</p>';
+  google.script.run.withSuccessHandler(pintarDashboardServicios).withFailureHandler(function (err) {
+    var msg = (err && err.message) ? err.message : String(err || 'Error al consultar servicios.');
+    cont.innerHTML = '<p class="pequeno" style="color:#b26a00;">No se pudieron cargar los datos de Servicios: ' + escapar_(msg) + '</p>';
+  }).obtenerDashboardServicios(TOKEN, filtrosServicios_());
+}
+
+function llenarSelectServicios_(id, defTexto, opciones, valorActual) {
+  var sel = document.getElementById(id);
+  if (!sel) return;
+  sel.innerHTML = '<option value="">' + escapar_(defTexto) + '</option>' + opciones.map(function (op) {
+    return '<option value="' + escapar_(op.val) + '">' + escapar_(op.txt) + '</option>';
+  }).join('');
+  sel.value = valorActual || '';
+}
+
+function pintarDashboardServicios(r) {
+  var cont = document.getElementById('rps_contenido');
+  if (!cont || !r) return;
+  llenarSelectServicios_('rps_periodo', 'Últimos por servicio', (r.periodosDisponibles || []).map(function (p) {
+    return { val: p.periodoId, txt: p.servicio.toUpperCase() + ' · ' + (p.mes || p.periodoId) + (p.estado ? ' (' + p.estado + ')' : '') };
+  }), r.filtros && r.filtros.periodoId);
+  llenarSelectServicios_('rps_torre', 'Todas', (r.torres || []).map(function (tr) {
+    return { val: tr, txt: 'Torre ' + tr };
+  }), r.filtros && r.filtros.torre);
+
+  var s = r.resumen || {};
+  var cg = r.cierresGas || {};
+  var perTxt = (r.periodosSeleccionados || []).map(function (p) { return p.servicio.toUpperCase() + ': ' + (p.mes || p.periodoId); }).join(' · ');
+  var html = '<p class="pequeno">Periodos: <b>' + escapar_(perTxt || 'Sin periodos') + '</b> · actualizado ' + escapar_(r.generado) + '</p>';
+
+  html += '<div class="rp-kpis">' +
+    kpiReporte_('Avance lecturas', s.lecturas_hechas + '/' + s.total_lecturas + ' (' + s.avance_pct + '%)', s.avance_pct >= 90 ? '#2e7d32' : '') +
+    kpiReporte_('Consumo agua', s.consumo_agua_total) +
+    kpiReporte_('Prom. agua/depto', s.consumo_agua_promedio) +
+    kpiReporte_('Consumo gas', s.consumo_gas_total) +
+    kpiReporte_('Prom. gas/depto', s.consumo_gas_promedio) +
+    kpiReporte_('Atípicos', s.atipicos, s.atipicos ? '#c62828' : '#2e7d32') +
+    kpiReporte_('Gas cerrados', s.gas_cerrados) +
+    kpiReporte_('Gas abiertos', s.gas_abiertos) +
+    kpiReporte_('Pend. cierre hoy', s.gas_pendientes_hoy, s.gas_pendientes_hoy ? '#b26a00' : '#2e7d32') +
+    kpiReporte_('Prórrogas vigentes', s.prorrogas_vigentes) +
+    '</div>';
+
+  if (r.porTorre && r.porTorre.length) {
+    html += '<h3 class="rp-h3">Consumo y avance por Torre</h3><div style="overflow-x:auto"><table><thead><tr>' +
+      '<th>Servicio</th><th>Torre</th><th>Medidores</th><th>Leídos</th><th>Pendientes</th><th>Consumo total</th><th>Promedio</th><th>Depto. mayor consumo</th>' +
+      '</tr></thead><tbody>' + r.porTorre.map(function (pt) {
+        return '<tr><td>' + escapar_(pt.servicio.toUpperCase()) + '</td><td>' + escapar_(pt.torre) + '</td><td>' + pt.total + '</td><td>' + pt.hechas +
+          '</td><td>' + pt.pendientes + '</td><td>' + pt.consumo_total + '</td><td>' + pt.consumo_promedio + '</td><td>' +
+          escapar_(pt.depto_max ? (pt.depto_max + ' (' + pt.consumo_max + ')') : '—') + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  var topComp = (r.comparativaDepartamentos || []).slice(0, 15);
+  html += '<div class="rp-col2"><div>' +
+    barrasReporte_('Mayor consumo entre departamentos (top 15)', topComp, 'departamento', 'consumo') +
+    '</div><div>';
+  if (cg.pendientesHoy && cg.pendientesHoy.length) {
+    html += '<h3 class="rp-h3">Cierres / Aperturas de Gas pendientes hoy</h3><div style="overflow-x:auto"><table><thead><tr><th>Torre</th><th>Departamento</th><th>Acción</th></tr></thead><tbody>' +
+      cg.pendientesHoy.map(function (p) {
+        return '<tr><td>' + escapar_(p.torre) + '</td><td>' + escapar_(p.departamento) + '</td><td><b>' + escapar_(p.accion) + '</b></td></tr>';
+      }).join('') + '</tbody></table></div>';
+  } else {
+    html += '<h3 class="rp-h3">Cierres / Aperturas de Gas pendientes hoy</h3><p class="pequeno">Sin acciones pendientes hoy (' + escapar_(r.hoy) + ').</p>';
+  }
+  html += '</div></div>';
+
+  if (r.comparativaDepartamentos && r.comparativaDepartamentos.length) {
+    html += '<h3 class="rp-h3">Comparativa de consumo entre departamentos</h3><div style="overflow-x:auto"><table><thead><tr>' +
+      '<th>Servicio</th><th>Departamento</th><th>Inicial</th><th>Final</th><th>Consumo</th><th>Prom. servicio</th><th>Dif. %</th><th>Observación</th>' +
+      '</tr></thead><tbody>' + r.comparativaDepartamentos.slice(0, 60).map(function (c) {
+        var signo = c.dif_pct > 0 ? '+' : '';
+        var cls = c.atipico ? ' class="cmp-lento"' : '';
+        var obs = c.atipico ? ('Atípico' + (c.alerta ? ' · ' + c.alerta : '')) : c.alerta;
+        return '<tr><td>' + escapar_(c.servicio.toUpperCase()) + '</td><td>' + escapar_(c.departamento) + '</td><td>' + escapar_(c.inicial === null ? '' : c.inicial) +
+          '</td><td>' + escapar_(c.final === null ? '' : c.final) + '</td><td><b>' + c.consumo + '</b></td><td>' + c.prom_servicio +
+          '</td><td' + cls + '>' + signo + c.dif_pct + '%</td><td>' + escapar_(obs) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  var vigPro = (cg.prorrogas || []).filter(function (p) { return p.vigente; });
+  if (vigPro.length) {
+    html += '<h3 class="rp-h3">Prórrogas de gas vigentes</h3><div style="overflow-x:auto"><table><thead><tr><th>Unidad</th><th>Hasta</th><th>Motivo</th><th>Autorizó</th></tr></thead><tbody>' +
+      vigPro.map(function (p) {
+        return '<tr><td>' + escapar_(p.unidad) + '</td><td>' + escapar_(p.hasta) + '</td><td>' + escapar_(p.motivo) + '</td><td>' + escapar_(p.usuario) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  if (r.auditoria && r.auditoria.length) {
+    html += '<h3 class="rp-h3">Auditoría reciente de servicios</h3><div style="overflow-x:auto"><table><thead><tr><th>Fecha / Hora</th><th>Usuario</th><th>Acción</th><th>Medidor / Periodo</th><th>Detalle</th></tr></thead><tbody>' +
+      r.auditoria.slice(0, 20).map(function (a) {
+        return '<tr><td>' + escapar_(a.fechaHora) + '</td><td>' + escapar_(a.nombre) + '</td><td>' + escapar_(a.accion) +
+          '</td><td>' + escapar_(a.medidorId || a.periodoId) + '</td><td>' + escapar_(a.detalle) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  cont.innerHTML = html;
+}
+
+function exportarServiciosExcel() {
+  if (typeof XLSX === 'undefined') { mostrarError('No se pudo cargar el generador de Excel. Revisa tu conexión e inténtalo de nuevo.'); return; }
+  var btn = document.getElementById('rps_btnExcel');
+  btn.disabled = true; btn.textContent = 'Generando Excel…';
+  google.script.run.withSuccessHandler(function (r) {
+    try {
+      var libro = XLSX.utils.book_new();
+      var s = r.resumen || {};
+      var hojaRes = XLSX.utils.aoa_to_sheet([
+        ['Condominio Maestro Meridiano 103 — Auditoría y Lecturas de Servicios'],
+        ['Servicio', (r.filtros && r.filtros.servicio) || 'todos'],
+        ['Torre', (r.filtros && r.filtros.torre) || 'Todas'],
+        ['Generado', r.generado],
+        [],
+        ['Indicador', 'Valor'],
+        ['Lecturas hechas', s.lecturas_hechas + '/' + s.total_lecturas + ' (' + s.avance_pct + '%)'],
+        ['Consumo agua total', s.consumo_agua_total], ['Promedio agua por depto', s.consumo_agua_promedio],
+        ['Consumo gas total', s.consumo_gas_total], ['Promedio gas por depto', s.consumo_gas_promedio],
+        ['Consumos atípicos', s.atipicos], ['Alertas de lectura', s.alertas_lectura],
+        ['Gas cerrados', s.gas_cerrados], ['Gas abiertos', s.gas_abiertos],
+        ['Gas pendientes hoy', s.gas_pendientes_hoy], ['Prórrogas vigentes', s.prorrogas_vigentes],
+        ['Solicitudes activas', s.solicitudes_activas], ['Umbral corte gas', s.umbral_gas]
+      ]);
+      hojaRes['!cols'] = [{ wch: 30 }, { wch: 24 }];
+      XLSX.utils.book_append_sheet(libro, hojaRes, 'Resumen');
+      var usados = { Resumen: true };
+      (r.hojas || []).forEach(function (h) {
+        var nombre = String(h.nombre).replace(/[\\\/\?\*\[\]:]/g, ' ').substring(0, 31);
+        var base = nombre, n = 2;
+        while (usados[nombre]) { nombre = base.substring(0, 28) + ' ' + n++; }
+        usados[nombre] = true;
+        var ws = XLSX.utils.aoa_to_sheet([h.columnas].concat(h.filas));
+        ws['!cols'] = h.columnas.map(function (c) { return { wch: Math.min(45, Math.max(12, String(c).length + 2)) }; });
+        if (h.filas.length) ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: h.filas.length, c: h.columnas.length - 1 } }) };
+        XLSX.utils.book_append_sheet(libro, ws, nombre);
+      });
+      var nombreArchivo = 'Reporte Servicios MM103 ' + ((r.filtros && r.filtros.servicio) || 'todos') + '.xlsx';
+      var b64 = XLSX.write(libro, { bookType: 'xlsx', type: 'base64' });
+      descargarBlobReporte_(base64ABlobReporte_(b64, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), nombreArchivo);
+      estadoExportacionServicios_('Excel de Servicios generado. Guardando copia en Drive…');
+      google.script.run.withSuccessHandler(function (res) {
+        estadoExportacionServicios_('Excel de Servicios descargado y archivado en Drive (carpeta "MM103 - Reportes de Mantenimiento").', res.url);
+      }).withFailureHandler(function () {
+        estadoExportacionServicios_('Excel de Servicios descargado. No se pudo guardar la copia en Drive.');
+      }).guardarExcelReporteEnDrive(TOKEN, b64, nombreArchivo);
+    } catch (e) {
+      mostrarError('Error al armar el Excel de Servicios: ' + e.message);
+    }
+    btn.disabled = false; btn.textContent = '⬇ Excel Servicios';
+  }).withFailureHandler(function (err) {
+    btn.disabled = false; btn.textContent = '⬇ Excel Servicios';
+    mostrarError(err);
+  }).obtenerDatosServiciosExcel(TOKEN, filtrosServicios_());
+}
+
+function exportarServiciosPdf() {
+  var btn = document.getElementById('rps_btnPdf');
+  btn.disabled = true; btn.textContent = 'Generando PDF…';
+  google.script.run.withSuccessHandler(function (res) {
+    btn.disabled = false; btn.textContent = '⬇ PDF Servicios';
+    descargarBlobReporte_(base64ABlobReporte_(res.base64, 'application/pdf'), res.nombre);
+    estadoExportacionServicios_('PDF de Servicios descargado' + (res.url ? ' y archivado en Drive (carpeta "MM103 - Reportes de Mantenimiento").' : '.'), res.url);
+  }).withFailureHandler(function (err) {
+    btn.disabled = false; btn.textContent = '⬇ PDF Servicios';
+    mostrarError(err);
+  }).generarServiciosPdf(TOKEN, filtrosServicios_());
 }
 </script>

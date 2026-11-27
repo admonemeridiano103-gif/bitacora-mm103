@@ -105,6 +105,7 @@ function onOpen() {
     .addItem('Abrir panel de administración', 'menuAbrirPanel_')
     .addSeparator()
     .addItem('Preparar usuario y contraseña (una sola vez)', 'prepararAutenticacion')
+    .addItem('Preparar rol CORTANA (una sola vez)', 'prepararRolCortana')
     .addItem('Crear hojas de Bloque 2: tareas y cola de trabajo (una sola vez)', 'crearHojasBloque2')
     .addItem('Crear hojas de bloques futuros (una sola vez)', 'crearHojasFuturas')
     .addToUi();
@@ -169,6 +170,86 @@ function prepararAutenticacion() {
 
   if (ui) { try { ui.alert(mensaje); } catch (err) { /* sin UI si se corre fuera del editor con hoja abierta */ } }
   return { ok: true, mensaje: mensaje, columnasAgregadas: agregadas, seCreoSesiones: creoSesiones };
+}
+
+/**
+ * Garantiza de forma idempotente que ROLES_PERMISOS tenga la columna CORTANA
+ * y la fila LECTURA_CORTANA (activa inicialmente solo en ADMIN y CORTANA),
+ * sin sobrescribir otros permisos que el administrador ya haya configurado.
+ */
+function prepararRolCortana_() {
+  var sh = hoja_(HOJAS.ROLES);
+  var enc = encabezados_(sh);
+  var agregoColumna = false;
+  var agregoPermiso = false;
+
+  if (enc.indexOf('CORTANA') === -1) {
+    var colCortana = sh.getLastColumn() + 1;
+    var celdaCortana = sh.getRange(1, colCortana);
+    celdaCortana.setValue('CORTANA');
+    celdaCortana.setFontWeight('bold').setBackground('#1F4E78').setFontColor('#FFFFFF');
+    var lastRow = sh.getLastRow();
+    if (lastRow > 1) {
+      var falsos = [];
+      for (var i = 2; i <= lastRow; i++) falsos.push([false]);
+      sh.getRange(2, colCortana, lastRow - 1, 1).setValues(falsos);
+    }
+    agregoColumna = true;
+    enc = encabezados_(sh);
+  }
+
+  var encontrado = buscarFilaPorValor_(HOJAS.ROLES, 'clave_permiso', PERMISOS.LECTURA_CORTANA, false);
+  if (!encontrado) {
+    var filaObj = {
+      clave_permiso: PERMISOS.LECTURA_CORTANA,
+      descripcion: 'Acceso de solo lectura para Cortana (reportes, almacén, servicios, tickets, cola y auditoría)'
+    };
+    enc.slice(2).forEach(function (rol) {
+      filaObj[rol] = /^admin/i.test(String(rol)) || String(rol).toUpperCase() === 'CORTANA';
+    });
+    sh.appendRow(objetoAFila_(enc, filaObj));
+    agregoPermiso = true;
+  } else if (agregoColumna) {
+    setCell_(encontrado.tabla, encontrado.fila.indiceFila, 'CORTANA', true);
+  }
+
+  var roles = rolesDisponibles_();
+  var cache = CacheService.getScriptCache();
+  roles.forEach(function (r) {
+    try { cache.remove('PERMISOS_' + r); } catch (err) { /* ignorar fallo de caché */ }
+  });
+
+  var mensaje = (agregoColumna || agregoPermiso)
+    ? 'Rol CORTANA preparado (' +
+      (agregoColumna ? 'columna CORTANA agregada' : 'columna CORTANA ya existía') + ', ' +
+      (agregoPermiso ? 'permiso LECTURA_CORTANA agregado' : 'permiso LECTURA_CORTANA activado') +
+      '). Puedes ajustar todos sus permisos desde la matriz.'
+    : 'El rol CORTANA y el permiso LECTURA_CORTANA ya estaban listos. No se modificó ningún permiso existente.';
+
+  return {
+    ok: true,
+    agregoColumna: agregoColumna,
+    agregoPermiso: agregoPermiso,
+    roles: roles,
+    mensaje: mensaje
+  };
+}
+
+/** Versión para menú de la hoja de cálculo o ejecución directa desde el editor. */
+function prepararRolCortana() {
+  var res = prepararRolCortana_();
+  try { registrarAuditoria_('', '(sistema)', 'PREPARAR_ROL_CORTANA', 'ROLES_PERMISOS', 'CORTANA', '', res.mensaje); } catch (err) { /* sin AUDITORIA */ }
+  try { SpreadsheetApp.getUi().alert(res.mensaje); } catch (err) { /* sin UI fuera del editor */ }
+  return res;
+}
+
+/** Versión web/PWA: permite preparar el rol CORTANA con un clic desde la matriz de permisos. */
+function prepararRolCortanaAdmin(token) {
+  var usuario = requierePermiso_(token, PERMISOS.EDITAR_PERMISOS_ROLES);
+  var res = prepararRolCortana_();
+  registrarAuditoria_(usuario.id_usuario, usuario.correo, 'PREPARAR_ROL_CORTANA', 'ROLES_PERMISOS', 'CORTANA', '', res.mensaje);
+  res.matriz = obtenerMatrizPermisos(token);
+  return res;
 }
 
 // ----------------------------------------------------------------------------
